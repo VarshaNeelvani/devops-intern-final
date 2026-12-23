@@ -780,9 +780,3 @@ This project brings together Linux administration, Bash scripting, Docker contai
 It demonstrates an end-to-end DevOps workflow implemented in a local WSL environment.
 
 ---
-
-
-
-
-
-
