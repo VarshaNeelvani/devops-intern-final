@@ -1,7 +1,7 @@
 
 # DevOps Intern Final Assessment
 
-**An end-to-end DevOps project demonstrating Linux administration, shell scripting, Docker, CI/CD automation, container orchestration, service discovery, and centralised log monitoring.**
+**An end-to-end DevOps project demonstrating Linux administration, shell scripting, Docker, CI/CD automation, container orchestration, service discovery, centralised log monitoring, and infrastructure metrics monitoring.**
 
 [![DevOps CI Pipeline](https://github.com/VarshaNeelvani/devops-intern-final/actions/workflows/ci.yml/badge.svg)](https://github.com/VarshaNeelvani/devops-intern-final/actions/workflows/ci.yml)
 
@@ -20,10 +20,12 @@
 - [Container Orchestration with Nomad](#container-orchestration-with-nomad)
 - [Service Discovery with Consul](#service-discovery-with-consul)
 - [Centralised Log Monitoring](#centralised-log-monitoring)
+- [NGINX Metrics Monitoring](#nginx-metrics-monitoring)
 - [Project Screenshots](#project-screenshots)
 - [Troubleshooting](#troubleshooting)
 - [Known Limitations](#known-limitations)
 - [Future Improvements](#future-improvements)
+- [Conclusion](#conclusion)
 
 ---
 
@@ -36,6 +38,8 @@ The application is containerised using Docker and deployed through HashiCorp Nom
 GitHub Actions automates shell script linting, Docker image building, application health testing, and publishing container images to GitHub Container Registry (GHCR).
 
 For centralised log monitoring, Promtail collects application logs, Loki stores and indexes them, and Grafana provides a visual interface to explore the logs.
+
+An additional metrics monitoring extension integrates NGINX Prometheus Exporter, Prometheus, and Grafana to collect and visualise NGINX performance metrics.
 
 The project is implemented in an Ubuntu environment running through WSL2 on Windows, with Docker Desktop providing container support.
 
@@ -59,6 +63,11 @@ flowchart TD
     J --> L[Promtail]
     L --> M[Loki]
     M --> N[Grafana]
+
+    J --> O[NGINX Status Endpoint]
+    O --> P[NGINX Prometheus Exporter]
+    P --> Q[Prometheus]
+    Q --> N
 ```
 
 ## Technologies Used
@@ -75,6 +84,8 @@ flowchart TD
 | Service Discovery | HashiCorp Consul |
 | Log Collection | Promtail |
 | Log Aggregation | Grafana Loki |
+| Metrics Exporting | NGINX Prometheus Exporter |
+| Metrics Collection | Prometheus |
 | Visualisation | Grafana |
 | Version Control | Git, GitHub |
 
@@ -98,12 +109,24 @@ devops-intern-final/
 ├── docs/
 │   └── screenshots/
 │
+├── metrics/
+│   ├── docker-compose.yml
+│   ├── prometheus/
+│   │   └── prometheus.yml
+│   └── grafana/
+│       └── dashboards/
+│           └── nginx-dashboard.json
+│
 ├── monitoring/
 │   ├── docker-compose.yml
 │   ├── loki/
 │   │   └── loki-config.yml
-│   └── promtail/
-│       └── promtail-config.yml
+│   ├── promtail/
+│   │   └── promtail-config.yml
+│   └── grafana/
+│       └── provisioning/
+│           └── dashboards/
+│               └── dashboard.yml
 │
 ├── nomad/
 │   ├── app.nomad.hcl
@@ -457,16 +480,16 @@ nomad server members
 In the Windows browser, access:
 
 ```text
-http://172.19.166.41:8080
+http://<WSL-IP>:8080
 ```
 
 Health endpoint:
 
 ```text
-http://172.19.166.41:8080/healthz
+http://<WSL-IP>:8080/healthz
 ```
 
-**Note:** The WSL IP address shown above is the address used during this implementation. It may change after restarting WSL.
+**Note:** Replace `<WSL-IP>` with the current IP address of your WSL instance. Run `hostname -I` inside Ubuntu to obtain it. The address may change after restarting WSL.
 
 ---
 
@@ -631,6 +654,295 @@ Docker named volumes are used to persist Loki data, Promtail positions, and Graf
 
 ---
 
+## NGINX Metrics Monitoring
+
+An additional metrics monitoring extension integrates NGINX Prometheus Exporter, Prometheus, and Grafana to collect and visualise NGINX performance metrics.
+
+### Metrics Architecture
+
+```text
+             NGINX Application
+                    |
+                    v
+             /nginx_status
+                    |
+                    v
+        NGINX Prometheus Exporter
+                    |
+                    v
+                Prometheus
+                    |
+                    v
+                 Grafana
+                    |
+                    v
+         NGINX Monitoring Dashboard
+```
+
+### Component Responsibilities
+
+| Component | Responsibility |
+|---|---|
+| NGINX stub_status | Exposes NGINX connection and request statistics |
+| NGINX Prometheus Exporter | Collects NGINX status information and exposes Prometheus metrics |
+| Prometheus | Scrapes and stores time-series metrics |
+| Grafana | Visualises metrics through dashboards |
+
+### NGINX Status Endpoint
+
+The NGINX configuration in `app/nginx.conf` includes the `stub_status` module.
+
+The status endpoint is:
+
+```text
+http://<WSL-IP>:8080/nginx_status
+```
+
+Replace `<WSL-IP>` with the current IP address of your WSL instance, obtained by running `hostname -I` inside Ubuntu.
+
+The endpoint uses NGINX access-control rules to restrict access to permitted network ranges.
+
+It exposes information such as:
+
+- Active connections.
+- Accepted connections.
+- Handled connections.
+- Total HTTP requests.
+- Reading connections.
+- Writing connections.
+- Waiting connections.
+
+### Prometheus Configuration
+
+**File:** `metrics/prometheus/prometheus.yml`
+
+Prometheus is configured with a 15-second scrape interval.
+
+```yaml
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: nginx
+    static_configs:
+      - targets:
+          - nginx-exporter:9113
+```
+
+The `nginx` job scrapes metrics from the NGINX Prometheus Exporter on port `9113`.
+
+### Metrics Docker Compose Configuration
+
+**File:** `metrics/docker-compose.yml`
+
+The metrics Compose project contains two services:
+
+| Service | Description |
+|---|---|
+| nginx-exporter | Collects metrics from the NGINX status endpoint |
+| prometheus | Scrapes and stores exported metrics |
+
+The exporter uses the following scrape URI:
+
+```text
+http://nginx-app:8080/nginx_status
+```
+
+Prometheus exposes its web interface on port `9090`, while the exporter exposes metrics on port `9113`.
+
+Prometheus data is persisted using the `prometheus-data` Docker named volume.
+
+### Docker Network Integration
+
+The NGINX application is deployed using HashiCorp Nomad.
+
+To allow the Nomad-managed NGINX container to communicate with the exporter, both containers use the Docker network `metrics_default`.
+
+The Nomad Docker task uses the following network configuration:
+
+```hcl
+config {
+  image = "devops-intern-final:local"
+  ports = ["http"]
+
+  network_mode    = "metrics_default"
+  network_aliases = ["nginx-app"]
+}
+```
+
+The `nginx-app` network alias allows the exporter to reach the NGINX container using its service name.
+
+This configuration makes the network attachment persistent across Nomad redeployments.
+
+**Important:** The `metrics_default` Docker network must exist before the Nomad NGINX application is deployed.
+
+### Start the Metrics Stack
+Follow these steps in order.
+
+**1. Start the metrics Compose project first:**
+
+```bash
+docker compose -f metrics/docker-compose.yml up -d
+```
+
+This creates the `metrics_default` network and starts the exporter and Prometheus containers.
+
+The exporter container can start before the NGINX application is available. Once the Nomad application joins the network, subsequent Prometheus scrapes should report `nginx_up 1`.
+
+**2. Deploy or update the Nomad application:**
+
+```bash
+nomad job run nomad/app.nomad.hcl
+```
+
+**3. Verify that the NGINX container has joined the metrics network:**
+
+```bash
+docker network inspect metrics_default
+```
+
+### Verify NGINX Exporter
+
+Check exporter metrics:
+
+```bash
+curl http://localhost:9113/metrics
+```
+
+Check NGINX availability:
+
+```bash
+curl -s http://localhost:9113/metrics | grep '^nginx_up'
+```
+
+Expected output:
+
+```text
+nginx_up 1
+```
+
+The value `1` indicates that the exporter can successfully scrape NGINX.
+
+### Verify Prometheus
+
+Open the Prometheus web interface:
+
+```text
+http://localhost:9090
+```
+
+Navigate to **Status → Targets**.
+
+The NGINX exporter scrape target should show **UP**.
+
+You can also verify the NGINX availability metric using the Prometheus query interface:
+
+```promql
+nginx_up
+```
+
+Expected value:
+
+```text
+1
+```
+
+### Grafana Prometheus Data Source
+
+Grafana uses Prometheus as its metrics data source.
+
+Configure the Prometheus data source with the following URL:
+
+```text
+http://prometheus:9090
+```
+
+Steps:
+
+1. Open Grafana.
+2. Navigate to **Connections → Data sources**.
+3. Select **Add data source**.
+4. Choose **Prometheus**.
+5. Set the URL to `http://prometheus:9090`.
+6. Click **Save & test**.
+
+### NGINX Monitoring Dashboard
+
+The Grafana dashboard is titled **NGINX Monitoring Dashboard**.
+
+It contains six panels:
+
+| Panel | Prometheus Query |
+|---|---|
+| NGINX Status | `nginx_up` |
+| Active Connections | `nginx_connections_active` |
+| Total HTTP Requests | `nginx_http_requests_total` |
+| Reading Connections | `nginx_connections_reading` |
+| Writing Connections | `nginx_connections_writing` |
+| Waiting Connections | `nginx_connections_waiting` |
+
+The dashboard JSON is stored in:
+
+`metrics/grafana/dashboards/nginx-dashboard.json`
+
+Grafana automatically loads the dashboard through file-based provisioning.
+
+The provisioning configuration is stored in:
+
+`monitoring/grafana/provisioning/dashboards/dashboard.yml`
+
+The dashboard JSON and provisioning configuration are mounted into the Grafana container through `monitoring/docker-compose.yml`.
+
+The dashboard is available under the **DevOps Monitoring** folder.
+
+**Note:** The dashboard uses a Prometheus data source UID. If you deploy this project in another Grafana instance, ensure that the configured Prometheus data source UID matches the UID referenced in the dashboard JSON.
+
+**NGINX Prometheus and Grafana Dashboard:**
+
+![NGINX Metrics Dashboard](docs/screenshots/Prometheus-Grafana-metrics.png)
+
+### Access Metrics Monitoring Interfaces
+
+| Service | URL |
+|---|---|
+| NGINX Application | http://localhost:8080 |
+| NGINX Status | http://<WSL-IP>:8080/nginx_status |
+| NGINX Exporter | http://localhost:9113/metrics |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 |
+
+### Metrics Stack Commands
+
+```bash
+# Start metrics services
+docker compose -f metrics/docker-compose.yml up -d
+
+# Validate metrics Compose configuration
+docker compose -f metrics/docker-compose.yml config
+
+# Check metrics containers
+docker compose -f metrics/docker-compose.yml ps
+
+# View exporter logs
+docker logs nginx-exporter
+
+# View Prometheus logs
+docker logs prometheus
+
+# Check NGINX metrics availability
+curl -s http://localhost:9113/metrics | grep '^nginx_'
+
+# Stop metrics services
+docker compose -f metrics/docker-compose.yml down
+```
+
+Prometheus uses a Docker named volume to persist collected time-series data.
+
+Grafana dashboard provisioning maintains the dashboard configuration in the project repository.
+
+---
+
 ## Project Screenshots
 
 The following screenshots demonstrate the implementation.
@@ -678,6 +990,12 @@ The following screenshots demonstrate the implementation.
 **Grafana displaying NGINX application logs**
 
 ![Grafana logs](docs/screenshots/08-grafana-logs.png)
+
+### Metrics Monitoring
+
+**Prometheus and Grafana NGINX metrics dashboard**
+
+![Prometheus and Grafana metrics dashboard](docs/screenshots/Prometheus-Grafana-metrics.png)
 
 ---
 
@@ -749,6 +1067,82 @@ Example:
 {job="nomad-nginx"}
 ```
 
+### NGINX exporter cannot reach the application
+
+Check that the metrics network exists:
+
+```bash
+docker network inspect metrics_default
+```
+
+Verify the NGINX container is connected to the network:
+
+```bash
+docker ps
+```
+
+Inspect its network configuration:
+
+```bash
+docker inspect <nginx-container-id> --format '{{json .NetworkSettings.Networks}}'
+```
+
+Verify the exporter logs:
+
+```bash
+docker logs nginx-exporter
+```
+
+Check the NGINX status endpoint from the WSL host:
+
+```bash
+curl -i http://<WSL-IP>:8080/nginx_status
+```
+
+If the metrics network does not exist, start the metrics Compose project:
+
+```bash
+docker compose -f metrics/docker-compose.yml up -d
+```
+
+Then redeploy the Nomad application:
+
+```bash
+nomad job run nomad/app.nomad.hcl
+```
+
+### Prometheus target is DOWN
+
+Check exporter metrics:
+
+```bash
+curl http://localhost:9113/metrics
+```
+
+Check Prometheus targets:
+
+```text
+http://localhost:9090/targets
+```
+
+Verify that:
+
+- The exporter container is running.
+- The NGINX application is running.
+- Both containers are connected to `metrics_default`.
+- The NGINX container has the `nginx-app` network alias.
+- The exporter scrape URI points to `http://nginx-app:8080/nginx_status`.
+
+### Grafana displays no metrics
+
+Verify that the Prometheus data source URL is:
+
+```text
+http://prometheus:9090
+```
+
+Check that the Prometheus target is UP and the required metric queries return data.
+
 ---
 
 ## Known Limitations
@@ -759,6 +1153,8 @@ Example:
 - Grafana uses default local development credentials unless changed.
 - Promtail reached end of life in March 2026. Grafana Alloy is its recommended successor; Promtail is retained to meet the assessment requirements.
 - The locally built Docker image reported approximately 73.7 MB in Docker disk usage, exceeding the assessment's 60 MB target. Image size optimisation remains an improvement area.
+- The metrics extension uses a local Docker network to connect the Nomad-managed NGINX application with the exporter.
+- The metrics monitoring extension is designed for local demonstration and is not configured for production-grade authentication or high availability.
 
 ---
 
@@ -769,13 +1165,17 @@ Example:
 - Implement multi-node orchestration.
 - Add automated monitoring alerts.
 - Optimise Docker image size.
-- Integrate additional application and infrastructure metrics.
+- Provision Grafana data sources automatically.
+- Expand the Grafana dashboard with additional application and infrastructure metrics.
+- Introduce automated deployment and monitoring validation.
 
 ---
 
 ## Conclusion
 
 This project brings together Linux administration, Bash scripting, Docker containerisation, GitHub Actions CI/CD, container image publishing, HashiCorp Nomad, Consul service discovery, and centralised log monitoring using Loki, Promtail, and Grafana.
+
+The additional NGINX metrics monitoring extension integrates NGINX Prometheus Exporter, Prometheus, and Grafana to demonstrate application performance monitoring and visualisation.
 
 It demonstrates an end-to-end DevOps workflow implemented in a local WSL environment.
 
