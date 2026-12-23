@@ -35,11 +35,21 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ../metrics/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - loki
     restart: unless-stopped
+    networks:
+      - default
+      - metrics
 
 volumes:
   loki-data:
   promtail-positions:
   grafana-data:
+
+networks:
+  metrics:
+    external: true
+    name: metrics_default

@@ -31,6 +31,9 @@ job "devops-intern-final" {
       config {
         image = "devops-intern-final:local"
         ports = ["http"]
+
+	network_mode = "metrics_default"
+	network_aliases = ["nginx-app"]
       }
 
       resources {
